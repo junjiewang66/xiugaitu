@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>通义千问 - 图像编辑 Plus (本地测试)</title>
+    <style>
+        /* 简单的页面样式，让界面看起来整洁 */
+        body { font-family: 'Microsoft YaHei', sans-serif; background-color: #f4f7f6; display: flex; justify-content: center; padding: 20px; }
+        .container { background: white; width: 800px; padding: 30px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h1 { text-align: center; color: #333; margin-bottom: 25px; border-bottom: 2px solid #007bff; padding-bottom: 10px; }
+        
+        .form-group { margin-bottom: 20px; }
+        label { display: block; font-weight: bold; margin-bottom: 8px; color: #555; }
+        input[type="text"], textarea, select { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box; font-size: 14px; }
+        
+        /* 按钮样式 */
+        button { width: 100%; padding: 12px; background-color: #007bff; color: white; border: none; border-radius: 5px; font-size: 16px; cursor: pointer; transition: background 0.3s; }
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+
+        /* 图片预览区 */
+        .preview-container { display: flex; gap: 15px; margin-top: 10px; flex-wrap: wrap; }
+        .preview-box { width: 120px; height: 120px; border: 2px dashed #ccc; border-radius: 6px; position: relative; display: flex; justify-content: center; align-items: center; background: #fafafa; overflow: hidden; }
+        .preview-box img { width: 100%; height: 100%; object-fit: cover; }
+        .preview-label { position: absolute; bottom: 0; width: 100%; background: rgba(0,0,0,0.6); color: white; font-size: 12px; text-align: center; padding: 2px 0; }
+
+        /* 结果展示区 */
+        .result-section { margin-top: 30px; border-top: 1px solid #eee; padding-top: 20px; }
+        .result-images { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+        .result-images img { max-width: 100%; border-radius: 8px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); }
+        
+        /* 日志区域 */
+        .log-box { background: #333; color: #00ff00; padding: 15px; border-radius: 5px; font-family: monospace; height: 150px; overflow-y: scroll; margin-top: 20px; font-size: 12px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎨 通义千问图像编辑 Plus</h1>
+
+    <!-- 1. API Key -->
+    <div class="form-group">
+        <label>API Key (北京地域):</label>
+        <input type="text" id="apiKey" value="sk-400fabd5d89545499e4ca71d4b6d117f">
+    </div>
+
+    <!-- 2. 图片上传 -->
+    <div class="form-group">
+        <label>上传图片 (支持多选，最多3张):</label>
+        <input type="file" id="fileInput" multiple accept="image/*">
+        <div style="font-size:12px; color:#666; margin-top:5px;">💡 提示：按住 Ctrl 键可一次选多张。选中的第一张默认为“图1”，第二张为“图2”。</div>
+        <div class="preview-container" id="previewArea"></div>
+    </div>
+
+    <!-- 3. 提示词 -->
+    <div class="form-group">
+        <label>编辑指令 (Prompt):</label>
+        <textarea id="prompt" rows="3" placeholder="例如：把图1变成赛博朋克风格..."></textarea>
+    </div>
+
+    <!-- 4. 参数选择 -->
+    <div class="form-group" style="display: flex; gap: 20px;">
+        <div style="flex:1">
+            <label>生成数量:</label>
+            <select id="count">
+                <option value="1">1 张</option>
+                <option value="2">2 张</option>
+                <option value="4">4 张</option>
+            </select>
+        </div>
+        <div style="flex:1; display:flex; align-items:center; padding-top:25px;">
+            <input type="checkbox" id="extend" checked style="width:auto; margin-right:5px;">
+            <label style="display:inline; font-weight:normal;">开启 Prompt 智能改写</label>
+        </div>
+    </div>
+
+    <button id="submitBtn" onclick="startGeneration()">🚀 开始生成</button>
+
+    <!-- 状态日志 -->
+    <div class="log-box" id="logArea">等待操作...</div>
+
+    <!-- 结果展示 -->
+    <div class="result-section">
+        <h3 style="text-align:center; color:#555;">生成结果</h3>
+        <div class="result-images" id="resultArea"></div>
+    </div>
+</div>
+
+<script>
+    let selectedImages = []; // 存储Base64格式的图片
+
+    // 日志工具
+    function log(msg) {
+        const area = document.getElementById('logArea');
+        area.innerHTML += `<div>[${new Date().toLocaleTimeString()}] ${msg}</div>`;
+        area.scrollTop = area.scrollHeight;
+    }
+
+    // 图片选择处理
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+        const files = Array.from(e.target.files).slice(0, 3); // 限制3张
+        const previewArea = document.getElementById('previewArea');
+        
+        selectedImages = [];
+        previewArea.innerHTML = '';
+
+        if (files.length === 0) return;
+
+        for (let i = 0; i < files.length; i++) {
+            const file = files[i];
+            
+            // 界面预览
+            const box = document.createElement('div');
+            box.className = 'preview-box';
+            box.innerHTML = `<img src="${URL.createObjectURL(file)}"><div class="preview-label">图${i+1}</div>`;
+            previewArea.appendChild(box);
+
+            // 转换 Base64
+            try {
+                const b64 = await toBase64(file);
+                selectedImages.push(b64);
+                log(`图片加载成功: ${file.name} -> 图${i+1}`);
+            } catch (err) {
+                log(`图片加载失败: ${err}`);
+            }
+        }
+    });
+
+    function toBase64(file) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.readAsDataURL(file);
+            reader.onload = () => resolve(reader.result);
+            reader.onerror = error => reject(error);
+        });
+    }
+
+    // 点击生成按钮
+    async function startGeneration() {
+        const apiKey = document.getElementById('apiKey').value.trim();
+        const prompt = document.getElementById('prompt').value.trim();
+        const n = parseInt(document.getElementById('count').value);
+        const extend = document.getElementById('extend').checked;
+        const btn = document.getElementById('submitBtn');
+        const resArea = document.getElementById('resultArea');
+
+        if (!apiKey) return alert("请输入 API Key");
+        if (selectedImages.length === 0) return alert("请至少上传一张图片");
+        if (!prompt) return alert("请输入提示词");
+
+        btn.disabled = true;
+        btn.innerText = "⏳ 正在生成中，请耐心等待...";
+        resArea.innerHTML = "";
+        log("开始向后端发送请求...");
+
+        // 构造请求数据
+        let contents = [];
+        selectedImages.forEach(img => contents.push({ "image": img }));
+        contents.push({ "text": prompt });
+
+        const payload = {
+            "model": "qwen-image-edit-plus",
+            "input": {
+                "messages": [{ "role": "user", "content": contents }]
+            },
+            "parameters": {
+                "n": n,
+                "prompt_extend": extend
+            }
+        };
+
+        try {
+            // 请求本地 Python 后端 (/proxy_request)
+            const response = await fetch('/proxy_request', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Authorization': `Bearer ${apiKey}`
+                },
+                body: JSON.stringify(payload)
+            });
+
+            const data = await response.json();
+
+            if (response.ok && data.output) {
+                log("✅ 生成成功！");
+                if (data.output.choices) {
+                    data.output.choices[0].message.content.forEach(item => {
+                        if (item.image) {
+                            // 创建图片标签
+                            const img = document.createElement('img');
+                            img.src = item.image;
+                            img.referrerPolicy = "no-referrer"; // 关键：防止OSS拒绝
+                            
+                            // 包裹一个链接方便下载
+                            const link = document.createElement('a');
+                            link.href = item.image;
+                            link.target = "_blank";
+                            link.title = "点击查看原图";
+                            link.appendChild(img);
+                            
+                            resArea.appendChild(link);
+                        }
+                    });
+                }
+            } else {
+                // 错误处理
+                log("❌ 生成失败");
+                const errorMsg = data.message || data.code || JSON.stringify(data);
+                resArea.innerHTML = `<div style="color:red; background:#ffebeb; padding:10px; border-radius:5px;">错误信息: ${errorMsg}</div>`;
+            }
+
+        } catch (error) {
+            log("❌ 网络错误: " + error.message);
+            resArea.innerHTML = `<div style="color:red">请求失败，请检查 app.py 黑色窗口是否还在运行。</div>`;
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "🚀 开始生成";
+        }
+    }
+</script>
+
+</body>
+</html>
